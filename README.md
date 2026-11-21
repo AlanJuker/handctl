@@ -6,12 +6,12 @@ Scroll and switch macOS desktops with your hand, using the webcam.
 |---|---|
 | ✋ Open palm, swipe right | Ctrl+→: the desktop (Space) on the right |
 | ✋ Open palm, swipe left | Ctrl+←: the desktop on the left |
-| ✌️ Index and middle finger up, hand moved up | Scroll up, faster the further you move |
-| ✌️ Same, hand moved down | Scroll down |
+| 🤏 Pinch (thumb on index finger), hand moved up | Scroll up, faster the further you move |
+| 🤏 Pinch, hand moved down | Scroll down |
 | ✊ Anything else, or no hand | Nothing |
 
-Scrolling works like a joystick: where your hand is when you raise two fingers is the neutral point, and a
-small dead zone around it lets the hand drift without scrolling.
+Scrolling works like a joystick: where your hand is when you pinch is the neutral point, and a small dead
+zone around it lets the hand drift without scrolling. Let go to stop.
 
 ## Run it
 
@@ -42,17 +42,23 @@ camera frame → mirror → MediaPipe hand landmarks (21 points) → pose + palm
 ```
 
 - **`gestures.py`** is pure logic, with no camera or OS calls, so it's unit-tested with synthetic hands. A
-  finger counts as up when its tip is farther from the wrist than its middle joint. A pose has to hold for 3
-  frames before it counts, because landmarks flicker.
+  finger counts as up when its tip is farther from the wrist than its middle joint. A pinch is a bent index
+  finger with its tip within 0.35 hand sizes of the thumb's; letting go takes 0.55, so a wobbly pinch doesn't
+  flicker. A pose has to hold for 3 frames before it counts, and the hand can vanish for a quarter of a second
+  (motion blur on a fast swipe) without resetting anything.
 - **Distances are in hand sizes** (wrist to middle knuckle), so the same gesture works close to the camera and
   far from it.
 - **Bringing your hand back after a swipe doesn't swipe back.** After a swipe, another waits 0.6 s, and one in
-  the opposite direction waits 1.2 s.
+  the opposite direction waits 1.2 s. A movement that was blocked can't fire later.
+- **Scrolling glides.** The camera gives about 30 frames a second, so a scroll per frame looks like jumps.
+  A separate thread posts 120 small scroll events a second, easing toward the speed your hand sets.
 - **`mac.py`** posts the same events a mouse and keyboard would, with Quartz. Mission Control stores the
   desktop shortcut as Control plus the fn flag that arrow keys carry, so a synthetic Ctrl+→ needs both flags
   or macOS ignores it.
 
-Thresholds such as swipe distance, dead zone and scroll speed are constants at the top of `gestures.py`.
+Thresholds such as swipe distance, dead zone and scroll speed are constants at the top of `gestures.py`. They
+were tuned by replaying a 50-minute recording of hand positions through the engine: `--trace frames.csv`
+writes one row of numbers per frame (pose, palm position, pinch gap, scroll speed), never images.
 
 ## Privacy
 
