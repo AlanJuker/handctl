@@ -1,0 +1,119 @@
+"""The camera loop: frames → MediaPipe hand landmarks → gestures → macOS events."""
+
+import argparse
+import sys
+import time
+import urllib.request
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Protocol
+
+import cv2
+import mediapipe as mp
+from cv2.typing import MatLike
+from mediapipe.tasks.python import BaseOptions, vision
+
+from handctl import gestures, mac
+
+MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/"
+    "hand_landmarker.task"
+)
+MODEL = Path.home() / ".cache" / "handctl" / "hand_landmarker.task"
+
+Frame = MatLike
+
+
+class Landmark(Protocol):
+    x: float  # 0 to 1 across the frame
+    y: float  # 0 to 1 down the frame
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        prog="handctl", description="Scroll and switch desktops with hand gestures."
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print actions instead of doing them"
+    )
+    parser.add_argument(
+        "--invert-scroll", action="store_true", help="if scrolling goes the wrong way"
+    )
+    parser.add_argument("--camera", type=int, default=0, help="camera index (default: 0)")
+    args = parser.parse_args(argv)
+
+    if not args.dry_run and not mac.can_control():
+        sys.exit(
+            "macOS won't accept the scroll and key events yet. Allow the app you run this from "
+            "(Terminal, iTerm or VS Code) in System Settings → Privacy & Security → Accessibility, "
+            "restart it, and run handctl again. Or try --dry-run first."
+        )
+    camera = cv2.VideoCapture(args.camera)
+    if not camera.isOpened():
+        sys.exit(
+            "Couldn't open the camera. Allow the app you run this from in System Settings → "
+            "Privacy & Security → Camera, or pick another one with --camera."
+        )
+
+    options = vision.HandLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=str(model())),
+        running_mode=vision.RunningMode.VIDEO,
+        num_hands=1,
+    )
+    engine = gestures.Engine()
+    start, last_ms = time.monotonic(), -1
+    print("Open palm: swipe sideways to switch desktops. Two fingers: move up or down to scroll.")
+    print("Press q in the preview window to quit.")
+    with vision.HandLandmarker.create_from_options(options) as landmarker:
+        try:
+            while True:
+                ok, frame = camera.read()
+                if not ok:
+                    break
+                frame = cv2.flip(frame, 1)  # a mirror: moving right moves right on screen
+                t = time.monotonic() - start
+                last_ms = max(int(t * 1000), last_ms + 1)  # MediaPipe needs increasing timestamps
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                result = landmarker.detect_for_video(
+                    mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), last_ms
+                )
+                hand = points(result.hand_landmarks[0], frame) if result.hand_landmarks else None
+
+                for action in engine.update(t, hand):
+                    if args.dry_run:
+                        print(action)
+                    else:
+                        mac.perform(action, invert_scroll=args.invert_scroll)
+
+                draw(frame, hand, engine.pose)
+                cv2.imshow("handctl", frame)
+                if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
+                    break
+        finally:
+            camera.release()
+            cv2.destroyAllWindows()
+
+
+def model() -> Path:
+    """MediaPipe's hand landmark model (7.8 MB), downloaded once."""
+    if not MODEL.exists():
+        MODEL.parent.mkdir(parents=True, exist_ok=True)
+        print(f"Downloading the hand model to {MODEL}…")
+        partial = MODEL.with_suffix(".part")
+        urllib.request.urlretrieve(MODEL_URL, partial)
+        partial.rename(MODEL)
+    return MODEL
+
+
+def points(landmarks: Sequence[Landmark], frame: Frame) -> list[gestures.Point]:
+    """Landmarks in units of the frame's height, so x and y distances compare."""
+    height, width = frame.shape[:2]
+    return [(lm.x * width / height, lm.y) for lm in landmarks]
+
+
+def draw(frame: Frame, hand: list[gestures.Point] | None, pose: gestures.Pose) -> None:
+    height = frame.shape[0]
+    for x, y in hand or ():
+        cv2.circle(frame, (int(x * height), int(y * height)), 4, (80, 220, 80), -1)
+    label = pose.value if hand else "no hand"
+    cv2.putText(frame, label, (16, 36), cv2.FONT_HERSHEY_SIMPLEX, 1, (80, 220, 80), 2)
