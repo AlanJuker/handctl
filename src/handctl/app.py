@@ -1,10 +1,12 @@
 """The camera loop: frames → MediaPipe hand landmarks → gestures → macOS events."""
 
 import argparse
+import csv
 import sys
 import time
 import urllib.request
 from collections.abc import Sequence
+from math import dist
 from pathlib import Path
 from typing import Protocol
 
@@ -40,6 +42,12 @@ def main(argv: list[str] | None = None) -> None:
         "--invert-scroll", action="store_true", help="if scrolling goes the wrong way"
     )
     parser.add_argument("--camera", type=int, default=0, help="camera index (default: 0)")
+    parser.add_argument(
+        "--trace",
+        type=Path,
+        metavar="CSV",
+        help="write each frame's pose, palm position and speed to a CSV (numbers only, no images)",
+    )
     args = parser.parse_args(argv)
 
     if not args.dry_run and not mac.can_control():
@@ -61,8 +69,16 @@ def main(argv: list[str] | None = None) -> None:
         num_hands=1,
     )
     engine = gestures.Engine()
-    start, last_ms = time.monotonic(), -1
-    print("Open palm: swipe sideways to switch desktops. Two fingers: move up or down to scroll.")
+    scroller = None if args.dry_run else mac.Scroller().start()
+    sign = -1 if args.invert_scroll else 1
+    trace_file = args.trace.open("w", newline="") if args.trace else None
+    trace = csv.writer(trace_file) if trace_file else None
+    if trace:
+        trace.writerow(
+            ["t", "seen", "pose", "palm_x", "palm_y", "size", "pinch_gap", "scroll_speed", "swipe"]
+        )
+    start, last_ms, fps, shown_speed = time.monotonic(), -1, 0.0, 0.0
+    print("Open palm: swipe sideways to switch desktops. Pinch: move up or down to scroll.")
     print("Press q in the preview window to quit.")
     with vision.HandLandmarker.create_from_options(options) as landmarker:
         try:
@@ -72,6 +88,8 @@ def main(argv: list[str] | None = None) -> None:
                     break
                 frame = cv2.flip(frame, 1)  # a mirror: moving right moves right on screen
                 t = time.monotonic() - start
+                if last_ms >= 0:  # frames per second, smoothed
+                    fps = 0.9 * fps + 0.1 / max(t - last_ms / 1000, 1e-3)
                 last_ms = max(int(t * 1000), last_ms + 1)  # MediaPipe needs increasing timestamps
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 result = landmarker.detect_for_video(
@@ -79,17 +97,28 @@ def main(argv: list[str] | None = None) -> None:
                 )
                 hand = points(result.hand_landmarks[0], frame) if result.hand_landmarks else None
 
-                for action in engine.update(t, hand):
-                    if args.dry_run:
-                        print(action)
-                    else:
-                        mac.perform(action, invert_scroll=args.invert_scroll)
+                swipes = engine.update(t, hand)
+                for swipe in swipes:
+                    print(swipe, flush=True)
+                    if not args.dry_run:
+                        mac.switch_desktop(swipe.direction)
+                if scroller:
+                    scroller.target = sign * engine.scroll_speed
+                if round(engine.scroll_speed, -2) != shown_speed:  # print changes, in 100s
+                    shown_speed = round(engine.scroll_speed, -2)
+                    print(f"scroll {shown_speed:+.0f} px/s", flush=True)
+                if trace:
+                    trace.writerow(row(t, hand, engine, swipes))
 
-                draw(frame, hand, engine.pose)
+                draw(frame, hand, engine.pose, fps)
                 cv2.imshow("handctl", frame)
                 if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
                     break
         finally:
+            if scroller:
+                scroller.target = 0.0
+            if trace_file:
+                trace_file.close()
             camera.release()
             cv2.destroyAllWindows()
 
@@ -111,9 +140,26 @@ def points(landmarks: Sequence[Landmark], frame: Frame) -> list[gestures.Point]:
     return [(lm.x * width / height, lm.y) for lm in landmarks]
 
 
-def draw(frame: Frame, hand: list[gestures.Point] | None, pose: gestures.Pose) -> None:
+def row(
+    t: float,
+    hand: list[gestures.Point] | None,
+    engine: gestures.Engine,
+    swipes: list[gestures.SwitchDesktop],
+) -> list[object]:
+    speed, swipe = round(engine.scroll_speed), swipes[0].direction if swipes else ""
+    if not hand:
+        return [f"{t:.3f}", "", engine.pose.name, "", "", "", "", speed, swipe]
+    size = gestures.hand_size(hand)
+    x, y = gestures.palm(hand)
+    gap = dist(hand[gestures.THUMB_TIP], hand[gestures.INDEX_TIP]) / size
+    seen = gestures.pose(hand).name
+    return [f"{t:.3f}", seen, engine.pose.name, x, y, size, gap, speed, swipe]
+
+
+def draw(frame: Frame, hand: list[gestures.Point] | None, pose: gestures.Pose, fps: float) -> None:
     height = frame.shape[0]
     for x, y in hand or ():
         cv2.circle(frame, (int(x * height), int(y * height)), 4, (80, 220, 80), -1)
     label = pose.value if hand else "no hand"
     cv2.putText(frame, label, (16, 36), cv2.FONT_HERSHEY_SIMPLEX, 1, (80, 220, 80), 2)
+    cv2.putText(frame, f"{fps:.0f} fps", (16, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (80, 220, 80), 2)

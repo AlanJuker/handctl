@@ -2,34 +2,37 @@ from collections.abc import Sequence
 
 import pytest
 
-from handctl.gestures import (
-    Action,
-    Engine,
-    Point,
-    Pose,
-    Scroll,
-    SwitchDesktop,
-    hand_size,
-    pose,
-)
+from handctl.gestures import Engine, Point, Pose, SwitchDesktop, hand_size, pose
 
 FPS = 30
 
 
-def hand(x: float = 0.9, y: float = 0.5, size: float = 0.15, up: str = "imrp") -> list[Point]:
-    """A hand with its knuckles at (x, y), fingers up: i, m, r, p say which are extended."""
+def hand(
+    x: float = 0.9, y: float = 0.5, size: float = 0.15, up: str = "imrp", gap: float | None = None
+) -> list[Point]:
+    """A hand with its knuckles at (x, y), fingers up: i, m, r, p say which are extended.
+
+    `gap` puts the thumb tip that many hand sizes from the index tip: a pinch when it's small.
+    """
     points: list[Point] = [(x, y + size)] + [(x - 0.3 * size, y + 0.6 * size)] * 4  # wrist, thumb
     for i, finger in enumerate("imrp"):
         fx = x + (i - 1.5) * 0.25 * size
         joint, tip = (y - 0.4 * size, y - 0.9 * size) if finger in up else (y - 0.3 * size, y)
         points += [(fx, y), (fx, joint), (fx, (joint + tip) / 2), (fx, tip)]
+    if gap is not None:
+        index_tip = points[8]
+        points[4] = (index_tip[0] - gap * size, index_tip[1])
     return points
+
+
+def pinch(y: float, gap: float = 0.1) -> list[Point]:
+    return hand(y=y, up="", gap=gap)
 
 
 def run(
     engine: Engine, frames: Sequence[Sequence[Point] | None], start: float = 0.0
-) -> list[Action]:
-    actions: list[Action] = []
+) -> list[SwitchDesktop]:
+    actions: list[SwitchDesktop] = []
     for i, frame in enumerate(frames):
         actions += engine.update(start + i / FPS, frame)
     return actions
@@ -44,17 +47,28 @@ def test_hand_size_is_wrist_to_middle_knuckle() -> None:
 
 
 @pytest.mark.parametrize(
-    ("up", "expected"),
+    ("frame", "expected"),
     [
-        ("imrp", Pose.OPEN),
-        ("im", Pose.TWO),
-        ("", Pose.OTHER),
-        ("i", Pose.OTHER),
-        ("imr", Pose.OTHER),
+        (hand(up="imrp"), Pose.OPEN),
+        (hand(up=""), Pose.OTHER),
+        (hand(up="im"), Pose.OTHER),
+        (pinch(0.5, gap=0.1), Pose.PINCH),
+        (hand(up="mrp", gap=0.2), Pose.PINCH),  # an OK sign is a pinch too
+        (hand(up="imrp", gap=0.3), Pose.OPEN),  # an open palm with the thumb close in isn't
     ],
 )
-def test_poses(up: str, expected: Pose) -> None:
-    assert pose(hand(up=up)) is expected
+def test_poses(frame: list[Point], expected: Pose) -> None:
+    assert pose(frame) is expected
+
+
+def test_letting_go_of_a_pinch_takes_a_wider_gap() -> None:
+    almost = pinch(0.5, gap=0.45)  # between the pinch and release thresholds
+    assert pose(almost) is Pose.OTHER
+    assert pose(almost, pinching=True) is Pose.PINCH
+
+
+def test_opening_the_hand_ends_a_pinch_even_with_the_thumb_close() -> None:
+    assert pose(hand(up="imrp", gap=0.45), pinching=True) is Pose.OPEN
 
 
 def test_a_pose_needs_a_few_steady_frames() -> None:
@@ -69,8 +83,7 @@ def test_a_pose_needs_a_few_steady_frames() -> None:
 def test_swiping_right_switches_to_the_desktop_on_the_right() -> None:
     engine = Engine()
     # hold still to settle, then 2 hand sizes to the right in 0.2 s
-    actions = run(engine, [hand(x=0.6)] * 5 + moving(0.6, 0.9, 7))
-    assert actions == [SwitchDesktop(1)]
+    assert run(engine, [hand(x=0.6)] * 5 + moving(0.6, 0.9, 7)) == [SwitchDesktop(1)]
 
 
 def test_swiping_left() -> None:
@@ -88,12 +101,27 @@ def test_swiping_needs_an_open_palm() -> None:
     assert run(engine, [hand(x=0.6, up="")] * 5 + moving(0.6, 0.9, 7, up="")) == []
 
 
+def test_a_swipe_survives_the_hand_blurring_out_for_a_frame_or_two() -> None:
+    engine = Engine()
+    swipe: list[list[Point] | None] = list(moving(0.6, 0.9, 9))
+    swipe[3:5] = [None, None]  # motion blur: no hand found
+    frames: list[list[Point] | None] = [*[hand(x=0.6)] * 5, *swipe]
+    assert run(engine, frames) == [SwitchDesktop(1)]
+
+
 def test_bringing_the_hand_back_doesnt_swipe_back() -> None:
     engine = Engine()
     there = [hand(x=0.6)] * 5 + moving(0.6, 0.9, 7)
     pause = [hand(x=0.9)] * 18  # 0.6 s: past the cooldown, inside the return lockout
     back = moving(0.9, 0.6, 7)
     assert run(engine, there + pause + back) == [SwitchDesktop(1)]
+
+
+def test_a_long_way_back_doesnt_fire_when_the_lockout_ends() -> None:
+    engine = Engine()
+    there = [hand(x=0.6)] * 5 + moving(0.6, 0.9, 7)
+    back = moving(0.9, 0.2, 36)  # still moving left when the lockout ends
+    assert run(engine, there + back + [hand(x=0.2)] * 10) == [SwitchDesktop(1)]
 
 
 def test_swiping_back_after_the_lockout() -> None:
@@ -112,37 +140,49 @@ def test_the_same_direction_again_after_the_cooldown() -> None:
     assert run(engine, first + pause + second) == [SwitchDesktop(1), SwitchDesktop(1)]
 
 
-def scrolled(frames: Sequence[Sequence[Point] | None]) -> int:
-    return sum(a.pixels for a in run(Engine(), frames) if isinstance(a, Scroll))
+def speed(frames: Sequence[Sequence[Point] | None]) -> float:
+    engine = Engine()
+    run(engine, frames)
+    return engine.scroll_speed
 
 
-def test_two_fingers_above_where_they_started_scroll_up() -> None:
-    settle = [hand(y=0.5, up="im")] * 4
-    held_up = [hand(y=0.5 - 0.15, up="im")] * 30  # one hand size up, for a second
-    pixels = scrolled(settle + held_up)
-    # about (1 - dead zone) * gain per second
-    assert pixels == pytest.approx(0.7 * 1200, rel=0.1)
+def test_pinching_and_moving_up_scrolls_up() -> None:
+    held_up = [pinch(0.5 - 0.15)] * 30  # one hand size above where the pinch started
+    # (1 hand size - dead zone) * gain
+    assert speed([pinch(0.5)] * 4 + held_up) == pytest.approx(0.7 * 1200, rel=0.02)
 
 
-def test_below_scrolls_down() -> None:
-    pixels = scrolled([hand(y=0.5, up="im")] * 4 + [hand(y=0.65, up="im")] * 30)
-    assert pixels < -700
+def test_moving_down_scrolls_down() -> None:
+    assert speed([pinch(0.5)] * 4 + [pinch(0.65)] * 30) < -700
 
 
 def test_small_movements_inside_the_dead_zone_dont_scroll() -> None:
-    assert scrolled([hand(y=0.5, up="im")] * 4 + [hand(y=0.53, up="im")] * 30) == 0
+    assert speed([pinch(0.5)] * 4 + [pinch(0.53)] * 30) == 0
 
 
-def test_scrolling_stops_when_the_pose_changes() -> None:
+def test_a_wobbly_pinch_keeps_scrolling() -> None:
+    # the gap hovers between the thresholds: once pinching, it stays a pinch
+    wobble = [pinch(0.35, gap=g) for g in (0.4, 0.5, 0.45, 0.5) * 8]
+    assert speed([pinch(0.5)] * 4 + wobble) > 700
+
+
+def test_letting_go_stops_scrolling() -> None:
     engine = Engine()
-    run(engine, [hand(y=0.5, up="im")] * 4 + [hand(y=0.35, up="im")] * 10)
-    run(engine, [hand(y=0.35, up="")] * 3, start=1.0)  # the fist settles
-    assert engine.pose is Pose.OTHER
-    assert run(engine, [hand(y=0.35, up="")] * 10, start=2.0) == []
+    run(engine, [pinch(0.5)] * 4 + [pinch(0.35)] * 10)
+    assert engine.scroll_speed > 0
+    run(engine, [hand(y=0.35, up="")] * 3, start=1.0)  # released
+    assert (engine.pose, engine.scroll_speed) == (Pose.OTHER, 0)
+
+
+def test_a_brief_dropout_doesnt_stop_scrolling() -> None:
+    engine = Engine()
+    run(engine, [pinch(0.5)] * 4 + [pinch(0.35)] * 10)
+    run(engine, [None] * 6, start=1.0)  # 0.2 s
+    assert engine.scroll_speed > 0
 
 
 def test_losing_the_hand_stops_everything() -> None:
     engine = Engine()
-    run(engine, [hand(up="im")] * 4)
-    assert run(engine, [None] * 5, start=1.0) == []
-    assert engine.pose is Pose.OTHER
+    run(engine, [pinch(0.5)] * 4 + [pinch(0.35)] * 10)
+    assert run(engine, [None] * 15, start=1.0) == []  # 0.5 s
+    assert (engine.pose, engine.scroll_speed) == (Pose.OTHER, 0)

@@ -13,35 +13,30 @@ from math import copysign, dist
 
 Point = tuple[float, float]
 
-WRIST = 0
+WRIST, THUMB_TIP, INDEX_TIP, MIDDLE_KNUCKLE = 0, 4, 8, 9
 FINGERS = {"index": (6, 8), "middle": (10, 12), "ring": (14, 16), "pinky": (18, 20)}  # (joint, tip)
 PALM = (0, 5, 9, 13, 17)  # the wrist and the four knuckles
-MIDDLE_KNUCKLE = 9
 
 EXTENDED = 1.15  # a finger is up when its tip is this much farther from the wrist than its joint
+PINCH_ON, PINCH_OFF = 0.35, 0.55  # thumb to index tip, in hand sizes; the gap stops flicker
 STABLE_FRAMES = 3  # a pose counts once it's seen this many frames in a row
+GRACE = 0.25  # seconds the hand can vanish (motion blur) without resetting anything
 SMOOTHING = 0.5  # weight of the newest palm position
 
 SWIPE_WINDOW = 0.35  # seconds a swipe has to happen in
-SWIPE_DISTANCE = 1.5  # hand sizes the palm must cross in that time, mostly sideways
+SWIPE_DISTANCE = 1.0  # hand sizes the palm must cross in that time, mostly sideways
 COOLDOWN = 0.6  # seconds after a swipe before another
 RETURN_LOCKOUT = 1.2  # seconds after a swipe before the opposite one: bringing the hand back
 
-DEAD_ZONE = 0.3  # hand sizes the palm can drift from where scrolling started without scrolling
+DEAD_ZONE = 0.3  # hand sizes the palm can drift from where the pinch started without scrolling
 SCROLL_GAIN = 1200.0  # pixels per second for each hand size past the dead zone
 MAX_SCROLL = 3000.0  # pixels per second
-MAX_STEP = 0.1  # seconds: a longer gap between frames (a stall) doesn't scroll further
 
 
 class Pose(Enum):
     OPEN = "open palm"  # four fingers up: swipe sideways to switch desktops
-    TWO = "two fingers"  # index and middle up: move up or down to scroll
+    PINCH = "pinch"  # thumb on index: move up or down to scroll
     OTHER = "other"
-
-
-@dataclass(frozen=True)
-class Scroll:
-    pixels: int  # positive scrolls up
 
 
 @dataclass(frozen=True)
@@ -49,20 +44,30 @@ class SwitchDesktop:
     direction: int  # +1 is Ctrl+→, -1 is Ctrl+←
 
 
-Action = Scroll | SwitchDesktop
+@dataclass(frozen=True)
+class Reading:
+    """What a frame says about the hand: all the engine needs, so a trace can be replayed."""
+
+    pose: Pose
+    palm: Point
+    size: float
 
 
-def pose(hand: Sequence[Point]) -> Pose:
+def pose(hand: Sequence[Point], pinching: bool = False) -> Pose:
+    """`pinching`: whether the last frame was a pinch. Letting go takes a wider gap.
+
+    A pinch also needs the index finger bent: on an open palm the thumb can sit as close as 0.45
+    hand sizes to the index tip, and without this an open palm could stick as a pinch.
+    """
     wrist = hand[WRIST]
-    up = {
-        name: dist(hand[tip], wrist) > dist(hand[joint], wrist) * EXTENDED
-        for name, (joint, tip) in FINGERS.items()
-    }
-    if all(up.values()):
-        return Pose.OPEN
-    if up["index"] and up["middle"] and not up["ring"] and not up["pinky"]:
-        return Pose.TWO
-    return Pose.OTHER
+    up = [
+        dist(hand[tip], wrist) > dist(hand[joint], wrist) * EXTENDED
+        for joint, tip in FINGERS.values()
+    ]
+    gap = dist(hand[THUMB_TIP], hand[INDEX_TIP]) / hand_size(hand)
+    if not up[0] and gap < (PINCH_OFF if pinching else PINCH_ON):
+        return Pose.PINCH
+    return Pose.OPEN if all(up) else Pose.OTHER
 
 
 def palm(hand: Sequence[Point]) -> Point:
@@ -75,58 +80,66 @@ def hand_size(hand: Sequence[Point]) -> float:
 
 
 class Engine:
-    """Feed it one frame at a time; it returns the actions that frame triggers."""
+    """Feed it one frame at a time. It returns the desktop switches that frame triggers, and keeps
+    `scroll_speed` up to date: scrolling is continuous, so something else turns it into events."""
 
     def __init__(self) -> None:
         self.pose = Pose.OTHER  # the stable pose
-        self._candidate, self._seen = Pose.OTHER, 0
+        self.scroll_speed = 0.0  # pixels per second, positive up
+        self._seen = Pose.OTHER  # the last frame's pose, before settling
+        self._candidate, self._count = Pose.OTHER, 0
         self._palm: Point | None = None
+        self._lost_at: float | None = None  # when the hand vanished
         self._trail: deque[tuple[float, Point]] = deque()  # recent palm positions, for swipes
         self._last_swipe: tuple[float, int] | None = None  # (time, direction)
-        self._anchor: float | None = None  # palm height where scrolling started
-        self._scrolled = 0.0  # pixels not sent yet
-        self._last_t: float | None = None
+        self._anchor: float | None = None  # palm height where the pinch started
 
-    def update(self, t: float, hand: Sequence[Point] | None) -> list[Action]:
-        dt = min(t - self._last_t, MAX_STEP) if self._last_t is not None else 0.0
-        self._last_t = t
+    def update(self, t: float, hand: Sequence[Point] | None) -> list[SwitchDesktop]:
         if hand is None:
-            self._set_pose(Pose.OTHER)
-            self._palm = None
-            return []
+            return self.observe(t, None)
+        reading = Reading(pose(hand, self._seen is Pose.PINCH), palm(hand), hand_size(hand))
+        return self.observe(t, reading)
 
-        self._settle(pose(hand))
-        p = palm(hand)
+    def observe(self, t: float, reading: Reading | None) -> list[SwitchDesktop]:
+        if reading is None:
+            if self._lost_at is None:
+                self._lost_at = t
+            if t - self._lost_at > GRACE:
+                self._set_pose(Pose.OTHER)
+                self._candidate, self._count, self._palm = Pose.OTHER, 0, None
+            return []  # a short gap keeps the pose, the swipe trail and the scroll going
+        self._lost_at = None
+        self._seen = reading.pose
+        self._settle(reading.pose)
+
+        p = reading.palm
         if self._palm is not None:
             (x, y), (px, py) = p, self._palm
             p = (SMOOTHING * x + (1 - SMOOTHING) * px, SMOOTHING * y + (1 - SMOOTHING) * py)
         self._palm = p
-        size = hand_size(hand)
 
+        if self.pose is Pose.PINCH:
+            self._scroll(p, reading.size)
         if self.pose is Pose.OPEN:
-            return self._swipe(t, p, size)
-        if self.pose is Pose.TWO:
-            return self._scroll(p, size, dt)
+            return self._swipe(t, p, reading.size)
         return []
 
     def _settle(self, seen: Pose) -> None:
         """Change the stable pose only after STABLE_FRAMES identical frames: landmarks flicker."""
         if seen is self._candidate:
-            self._seen += 1
+            self._count += 1
         else:
-            self._candidate, self._seen = seen, 1
-        if self._seen >= STABLE_FRAMES and seen is not self.pose:
+            self._candidate, self._count = seen, 1
+        if self._count >= STABLE_FRAMES and seen is not self.pose:
             self._set_pose(seen)
 
     def _set_pose(self, new: Pose) -> None:
         self.pose = new
         self._trail.clear()
         self._anchor = None
-        self._scrolled = 0.0
-        if new is Pose.OTHER:
-            self._candidate, self._seen = Pose.OTHER, 0
+        self.scroll_speed = 0.0
 
-    def _swipe(self, t: float, p: Point, size: float) -> list[Action]:
+    def _swipe(self, t: float, p: Point, size: float) -> list[SwitchDesktop]:
         self._trail.append((t, p))
         while self._trail and t - self._trail[0][0] > SWIPE_WINDOW:
             self._trail.popleft()
@@ -135,24 +148,17 @@ class Engine:
         if abs(dx) < SWIPE_DISTANCE * size or abs(dx) < 2 * abs(dy):
             return []
         direction = 1 if dx > 0 else -1
+        self._trail.clear()  # used or blocked: either way this movement can't fire again later
         if self._last_swipe is not None:
             since, last = t - self._last_swipe[0], self._last_swipe[1]
             if since < COOLDOWN or (direction == -last and since < RETURN_LOCKOUT):
                 return []
         self._last_swipe = (t, direction)
-        self._trail.clear()
         return [SwitchDesktop(direction)]
 
-    def _scroll(self, p: Point, size: float, dt: float) -> list[Action]:
+    def _scroll(self, p: Point, size: float) -> None:
         if self._anchor is None:
             self._anchor = p[1]
-            return []
         offset = (self._anchor - p[1]) / size  # positive when the hand is above where it started
-        past = abs(offset) - DEAD_ZONE
-        if past <= 0:
-            return []
-        speed = copysign(min(past * SCROLL_GAIN, MAX_SCROLL), offset)
-        self._scrolled += speed * dt
-        pixels = int(self._scrolled)
-        self._scrolled -= pixels
-        return [Scroll(pixels)] if pixels else []
+        past = max(abs(offset) - DEAD_ZONE, 0.0)
+        self.scroll_speed = copysign(min(past * SCROLL_GAIN, MAX_SCROLL), offset) if past else 0.0
