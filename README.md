@@ -30,7 +30,7 @@ The app you run it from (Terminal, iTerm or VS Code) needs two permissions, in S
 Security:
 
 - **Camera**, to see your hand. macOS asks the first time.
-- **Accessibility**, to scroll and press keys. macOS doesn't ask for this one: add the app yourself. handctl
+- **Accessibility**, to scroll and press keys. macOS doesn't ask for this one: add the app that runs handctl (your terminal or editor) yourself. handctl
   checks for it at startup, since macOS otherwise drops the events silently.
 
 Options: `--invert-scroll` if scrolling goes the wrong way for you, `--camera 1` for another camera.
