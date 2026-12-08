@@ -149,11 +149,11 @@ def row(
     speed, swipe = round(engine.scroll_speed), swipes[0].direction if swipes else ""
     if not hand:
         return [f"{t:.3f}", "", engine.pose.name, "", "", "", "", speed, swipe]
-    size = gestures.hand_size(hand)
-    x, y = gestures.palm(hand)
+    reading = engine.reading  # what the engine read, pinch hysteresis included
+    assert reading is not None
+    (x, y), size = reading.palm, reading.size
     gap = dist(hand[gestures.THUMB_TIP], hand[gestures.INDEX_TIP]) / size
-    seen = gestures.pose(hand).name
-    return [f"{t:.3f}", seen, engine.pose.name, x, y, size, gap, speed, swipe]
+    return [f"{t:.3f}", reading.pose.name, engine.pose.name, x, y, size, gap, speed, swipe]
 
 
 def draw(frame: Frame, hand: list[gestures.Point] | None, pose: gestures.Pose, fps: float) -> None:

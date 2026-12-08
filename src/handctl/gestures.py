@@ -86,7 +86,7 @@ class Engine:
     def __init__(self) -> None:
         self.pose = Pose.OTHER  # the stable pose
         self.scroll_speed = 0.0  # pixels per second, positive up
-        self._seen = Pose.OTHER  # the last frame's pose, before settling
+        self.reading: Reading | None = None  # the last frame with a hand, before settling
         self._candidate, self._count = Pose.OTHER, 0
         self._palm: Point | None = None
         self._lost_at: float | None = None  # when the hand vanished
@@ -97,7 +97,8 @@ class Engine:
     def update(self, t: float, hand: Sequence[Point] | None) -> list[SwitchDesktop]:
         if hand is None:
             return self.observe(t, None)
-        reading = Reading(pose(hand, self._seen is Pose.PINCH), palm(hand), hand_size(hand))
+        pinching = self.reading is not None and self.reading.pose is Pose.PINCH
+        reading = Reading(pose(hand, pinching), palm(hand), hand_size(hand))
         return self.observe(t, reading)
 
     def observe(self, t: float, reading: Reading | None) -> list[SwitchDesktop]:
@@ -109,7 +110,7 @@ class Engine:
                 self._candidate, self._count, self._palm = Pose.OTHER, 0, None
             return []  # a short gap keeps the pose, the swipe trail and the scroll going
         self._lost_at = None
-        self._seen = reading.pose
+        self.reading = reading
         self._settle(reading.pose)
 
         p = reading.palm
