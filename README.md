@@ -57,8 +57,22 @@ camera frame → mirror → MediaPipe hand landmarks (21 points) → pose + palm
   or macOS ignores it.
 
 Thresholds such as swipe distance, dead zone and scroll speed are constants at the top of `gestures.py`. They
-were tuned by replaying a 50-minute recording of hand positions through the engine: `--trace frames.csv`
-writes one row of numbers per frame (pose, palm position, pinch gap, scroll speed), never images.
+were tuned by replaying a 50-minute recording of hand positions through the engine. To do the same:
+
+```bash
+uv run handctl --dry-run --trace frames.csv   # records one row of numbers per frame, never images
+uv run handctl --replay frames.csv            # change a constant, then replay: no camera needed
+```
+
+```
+                    replayed  recorded
+swipes right               1         1
+swipes left                0         0
+seconds scrolling          0         0
+```
+
+`--replay` runs the recorded hand readings (pose, palm position, hand size) through a fresh engine with the
+current constants and prints what it gets next to what happened while recording.
 
 ## Privacy
 
