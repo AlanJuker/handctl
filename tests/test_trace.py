@@ -1,6 +1,10 @@
-from handctl.app import row
-from handctl.gestures import Engine
-from test_gestures import FPS, pinch
+import csv
+from pathlib import Path
+
+from test_gestures import FPS, hand, moving, pinch
+
+from handctl.app import TRACE_COLUMNS, replay, row
+from handctl.gestures import Engine, Point
 
 
 def test_trace_records_the_pinch_the_engine_keeps() -> None:
@@ -10,3 +14,28 @@ def test_trace_records_the_pinch_the_engine_keeps() -> None:
     wider = pinch(0.5, gap=0.45)  # too wide to start a pinch, close enough to keep one
     engine.update(5 / FPS, wider)
     assert row(5 / FPS, wider, engine, [])[1] == "PINCH"
+
+
+def record(frames: list[list[Point] | None], path: Path) -> None:
+    """Run frames through the engine and write the trace the app would."""
+    engine = Engine()
+    with path.open("w", newline="") as file:
+        trace = csv.writer(file)
+        trace.writerow(TRACE_COLUMNS)
+        for i, frame in enumerate(frames):
+            swipes = engine.update(i / FPS, frame)
+            trace.writerow(row(i / FPS, frame, engine, swipes))
+
+
+def test_a_trace_replays_to_what_was_recorded(tmp_path: Path) -> None:
+    right = [hand(x=0.6)] * 5 + moving(0.6, 0.9, 7)
+    left = [hand(x=0.9)] * 50 + moving(0.9, 0.6, 7)  # after the lockout
+    scroll = [pinch(0.5)] * 4 + [pinch(0.5, gap=0.45)] * 4 + [pinch(0.35, gap=0.45)] * 30
+    path = tmp_path / "frames.csv"
+    record([*right, None, *left, None, None, *scroll, None], path)
+
+    counts = replay(path)
+    assert counts["swipes right"] == (1, 1)
+    assert counts["swipes left"] == (1, 1)
+    replayed, recorded = counts["seconds scrolling"]
+    assert replayed == recorded > 0.5

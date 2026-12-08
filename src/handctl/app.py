@@ -22,6 +22,9 @@ MODEL_URL = (
     "hand_landmarker.task"
 )
 MODEL = Path.home() / ".cache" / "handctl" / "hand_landmarker.task"
+TRACE_COLUMNS = [
+    "t", "seen", "pose", "palm_x", "palm_y", "size", "pinch_gap", "scroll_speed", "swipe"
+]  # fmt: skip
 
 Frame = MatLike
 
@@ -48,7 +51,19 @@ def main(argv: list[str] | None = None) -> None:
         metavar="CSV",
         help="write each frame's pose, palm position and speed to a CSV (numbers only, no images)",
     )
+    parser.add_argument(
+        "--replay",
+        type=Path,
+        metavar="CSV",
+        help="run a --trace recording through the gesture engine and compare, without the camera",
+    )
     args = parser.parse_args(argv)
+
+    if args.replay:
+        print(f"{'':18}{'replayed':>10}{'recorded':>10}")
+        for label, (replayed, recorded) in replay(args.replay).items():
+            print(f"{label:18}{replayed:>10.0f}{recorded:>10.0f}")
+        return
 
     if not args.dry_run and not mac.can_control():
         sys.exit(
@@ -74,9 +89,7 @@ def main(argv: list[str] | None = None) -> None:
     trace_file = args.trace.open("w", newline="") if args.trace else None
     trace = csv.writer(trace_file) if trace_file else None
     if trace:
-        trace.writerow(
-            ["t", "seen", "pose", "palm_x", "palm_y", "size", "pinch_gap", "scroll_speed", "swipe"]
-        )
+        trace.writerow(TRACE_COLUMNS)
     start, last_ms, fps, shown_speed = time.monotonic(), -1, 0.0, 0.0
     print("Open palm: swipe sideways to switch desktops. Pinch: move up or down to scroll.")
     print("Press q in the preview window to quit.")
@@ -121,6 +134,33 @@ def main(argv: list[str] | None = None) -> None:
                 trace_file.close()
             camera.release()
             cv2.destroyAllWindows()
+
+
+def replay(path: Path) -> dict[str, tuple[float, float]]:
+    """Feed a trace's readings to a fresh engine, with the current constants.
+
+    Returns (replayed, recorded) for each count, so a tuning change shows up next to the recording.
+    """
+    engine = gestures.Engine()
+    counts = {label: [0.0, 0.0] for label in ("swipes right", "swipes left", "seconds scrolling")}
+    names = {1: "swipes right", -1: "swipes left"}
+    last: tuple[float, float, float] | None = None  # (time, replayed speed, recorded speed)
+    with path.open(newline="") as file:
+        for r in csv.DictReader(file):
+            t = float(r["t"])
+            if last is not None:  # a frame's speed lasts until the next frame
+                counts["seconds scrolling"][0] += (t - last[0]) * (last[1] != 0)
+                counts["seconds scrolling"][1] += (t - last[0]) * (last[2] != 0)
+            reading = None
+            if r["seen"]:
+                palm = (float(r["palm_x"]), float(r["palm_y"]))
+                reading = gestures.Reading(gestures.Pose[r["seen"]], palm, float(r["size"]))
+            for swipe in engine.observe(t, reading):
+                counts[names[swipe.direction]][0] += 1
+            if r["swipe"]:
+                counts[names[int(r["swipe"])]][1] += 1
+            last = (t, engine.scroll_speed, float(r["scroll_speed"]))
+    return {label: (replayed, recorded) for label, [replayed, recorded] in counts.items()}
 
 
 def model() -> Path:
