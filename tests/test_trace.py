@@ -1,8 +1,12 @@
 import csv
+from collections.abc import Sequence
 from pathlib import Path
 
+import cv2
+import pytest
 from test_gestures import FPS, hand, moving, pinch
 
+from handctl import app, mac
 from handctl.app import TRACE_COLUMNS, replay, row
 from handctl.gestures import Engine, Point
 
@@ -16,7 +20,7 @@ def test_trace_records_the_pinch_the_engine_keeps() -> None:
     assert row(5 / FPS, wider, engine, [])[1] == "PINCH"
 
 
-def record(frames: list[list[Point] | None], path: Path) -> None:
+def record(frames: Sequence[list[Point] | None], path: Path) -> None:
     """Run frames through the engine and write the trace the app would."""
     engine = Engine()
     with path.open("w", newline="") as file:
@@ -39,3 +43,20 @@ def test_a_trace_replays_to_what_was_recorded(tmp_path: Path) -> None:
     assert counts["swipes left"] == (1, 1)
     replayed, recorded = counts["seconds scrolling"]
     assert replayed == recorded > 0.5
+
+
+def test_replay_runs_from_the_command_line_without_camera_or_accessibility(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "frames.csv"
+    record([hand(x=0.6)] * 5 + moving(0.6, 0.9, 7), path)
+
+    def unavailable(*_: object) -> None:
+        raise AssertionError("replay must not need the camera or Accessibility")
+
+    monkeypatch.setattr(mac, "can_control", unavailable)
+    monkeypatch.setattr(cv2, "VideoCapture", unavailable)
+    app.main(["--replay", str(path)])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1].split() == ["swipes", "right", "1", "1"]
