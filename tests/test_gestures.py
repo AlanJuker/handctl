@@ -2,7 +2,7 @@ from collections.abc import Sequence
 
 import pytest
 
-from handctl.gestures import Engine, Point, Pose, SwitchDesktop, hand_size, pose
+from handctl.gestures import GRACE, Engine, Point, Pose, SwitchDesktop, hand_size, pose
 
 FPS = 30
 
@@ -186,3 +186,12 @@ def test_losing_the_hand_stops_everything() -> None:
     run(engine, [pinch(0.5)] * 4 + [pinch(0.35)] * 10)
     assert run(engine, [None] * 15, start=1.0) == []  # 0.5 s
     assert (engine.pose, engine.scroll_speed) == (Pose.OTHER, 0)
+
+
+def test_a_hand_that_comes_back_needs_a_full_pinch_again() -> None:
+    engine = Engine()
+    run(engine, [pinch(0.5)] * 5)
+    gone = int(GRACE * FPS) + 3
+    back = [pinch(0.5, gap=0.45)] * 5  # loose enough only to keep a pinch, not to start one
+    run(engine, [*[None] * gone, *back], start=5 / FPS)
+    assert engine.pose is Pose.OTHER

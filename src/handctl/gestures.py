@@ -108,6 +108,7 @@ class Engine:
             if t - self._lost_at > GRACE:
                 self._set_pose(Pose.OTHER)
                 self._candidate, self._count, self._palm = Pose.OTHER, 0, None
+                self.reading = None  # a hand that comes back has to pinch fully again
             return []  # a short gap keeps the pose, the swipe trail and the scroll going
         self._lost_at = None
         self.reading = reading
