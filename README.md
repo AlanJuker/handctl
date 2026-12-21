@@ -34,6 +34,8 @@ Security:
   checks for it at startup, since macOS otherwise drops the events silently.
 
 Options: `--invert-scroll` if scrolling goes the wrong way for you, `--camera 1` for another camera.
+If swipes fire too easily or scrolling feels slow, `--swipe-distance`, `--dead-zone` and `--scroll-gain` change
+the thresholds (see `uv run handctl --help` for what each means and its default).
 
 ## How it works
 
@@ -72,7 +74,8 @@ seconds scrolling          0         0
 ```
 
 `--replay` runs the recorded hand readings (pose, palm position, hand size) through a fresh engine with the
-current constants and prints what it gets next to what happened while recording.
+current constants and prints what it gets next to what happened while recording. Add the threshold options to
+try a value before changing it in `gestures.py`: `uv run handctl --replay frames.csv --swipe-distance 0.8`.
 
 ## Privacy
 
