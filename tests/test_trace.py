@@ -6,7 +6,7 @@ import cv2
 import pytest
 from test_gestures import FPS, hand, moving, pinch
 
-from handctl import app, mac
+from handctl import app, gestures, mac
 from handctl.app import TRACE_COLUMNS, replay, row
 from handctl.gestures import Engine, Point
 
@@ -60,3 +60,21 @@ def test_replay_runs_from_the_command_line_without_camera_or_accessibility(
 
     lines = capsys.readouterr().out.splitlines()
     assert lines[1].split() == ["swipes", "right", "1", "1"]
+
+
+def test_thresholds_can_be_changed_from_the_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "frames.csv"
+    record([hand(x=0.6)] * 5 + moving(0.6, 0.9, 7), path)  # a swipe of 2 hand sizes
+    monkeypatch.setattr(gestures, "SWIPE_DISTANCE", gestures.SWIPE_DISTANCE)  # restored after
+
+    app.main(["--replay", str(path), "--swipe-distance", "3"])
+
+    assert gestures.SWIPE_DISTANCE == 3
+    assert capsys.readouterr().out.splitlines()[1].split() == ["swipes", "right", "0", "1"]
+
+
+def test_thresholds_cannot_be_negative() -> None:
+    with pytest.raises(SystemExit):
+        app.main(["--replay", "frames.csv", "--dead-zone", "-1"])

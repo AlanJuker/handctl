@@ -22,6 +22,11 @@ MODEL_URL = (
     "hand_landmarker.task"
 )
 MODEL = Path.home() / ".cache" / "handctl" / "hand_landmarker.task"
+TUNABLE = {  # flag → constant in gestures.py, so thresholds can be tried without editing code
+    "swipe-distance": ("SWIPE_DISTANCE", "hand sizes a swipe must cross"),
+    "dead-zone": ("DEAD_ZONE", "hand sizes a pinch can drift without scrolling"),
+    "scroll-gain": ("SCROLL_GAIN", "scroll pixels per second per hand size past the dead zone"),
+}
 TRACE_COLUMNS = [
     "t", "seen", "pose", "palm_x", "palm_y", "size", "pinch_gap", "scroll_speed", "swipe"
 ]  # fmt: skip
@@ -57,7 +62,18 @@ def main(argv: list[str] | None = None) -> None:
         metavar="CSV",
         help="run a --trace recording through the gesture engine and compare, without the camera",
     )
+    for flag, (name, meaning) in TUNABLE.items():
+        default = getattr(gestures, name)
+        parser.add_argument(
+            f"--{flag}",
+            type=non_negative,
+            default=default,
+            metavar="N",
+            help=f"{meaning} (default: {default:g})",
+        )
     args = parser.parse_args(argv)
+    for flag, (name, _) in TUNABLE.items():
+        setattr(gestures, name, getattr(args, flag.replace("-", "_")))
 
     if args.replay:
         print(f"{'':18}{'replayed':>10}{'recorded':>10}")
@@ -134,6 +150,13 @@ def main(argv: list[str] | None = None) -> None:
                 trace_file.close()
             camera.release()
             cv2.destroyAllWindows()
+
+
+def non_negative(text: str) -> float:
+    value = float(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, not {text}")
+    return value
 
 
 def replay(path: Path) -> dict[str, tuple[float, float]]:
