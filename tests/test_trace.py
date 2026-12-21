@@ -78,3 +78,17 @@ def test_thresholds_can_be_changed_from_the_command_line(
 def test_thresholds_cannot_be_negative() -> None:
     with pytest.raises(SystemExit):
         app.main(["--replay", "frames.csv", "--dead-zone", "-1"])
+
+
+@pytest.mark.parametrize("contents", [None, "a,b\n1,2\n"])
+def test_replay_explains_a_file_that_is_not_a_trace(
+    tmp_path: Path, contents: str | None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "frames.csv"
+    if contents is not None:
+        path.write_text(contents)
+
+    with pytest.raises(SystemExit):
+        app.main(["--replay", str(path)])
+
+    assert "--replay:" in capsys.readouterr().err

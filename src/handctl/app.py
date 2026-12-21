@@ -76,8 +76,12 @@ def main(argv: list[str] | None = None) -> None:
         setattr(gestures, name, getattr(args, flag.replace("-", "_")))
 
     if args.replay:
+        try:
+            counts = replay(args.replay)
+        except (OSError, ValueError) as error:
+            parser.error(f"--replay: {error}")
         print(f"{'':18}{'replayed':>10}{'recorded':>10}")
-        for label, (replayed, recorded) in replay(args.replay).items():
+        for label, (replayed, recorded) in counts.items():
             print(f"{label:18}{replayed:>10.0f}{recorded:>10.0f}")
         return
 
@@ -169,7 +173,10 @@ def replay(path: Path) -> dict[str, tuple[float, float]]:
     names = {1: "swipes right", -1: "swipes left"}
     last: tuple[float, float, float] | None = None  # (time, replayed speed, recorded speed)
     with path.open(newline="") as file:
-        for r in csv.DictReader(file):
+        reader = csv.DictReader(file)
+        if missing := [c for c in TRACE_COLUMNS if c not in (reader.fieldnames or [])]:
+            raise ValueError(f"{path} isn't a --trace recording (missing: {', '.join(missing)})")
+        for r in reader:
             t = float(r["t"])
             if last is not None:  # a frame's speed lasts until the next frame
                 counts["seconds scrolling"][0] += (t - last[0]) * (last[1] != 0)
