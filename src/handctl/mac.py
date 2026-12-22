@@ -65,8 +65,10 @@ class Scroller:
             self._owed -= pixels
             self._post(pixels)
 
-    def _run(self) -> None:
-        step = 1 / SCROLL_RATE
+    def _run(self, clock: Callable[[], float] = time.monotonic) -> None:
+        last = clock()
         while True:
-            time.sleep(step)
-            self.tick(step)
+            time.sleep(1 / SCROLL_RATE)
+            now = clock()
+            self.tick(now - last)  # sleep runs ~20% long: use the time that passed
+            last = now
