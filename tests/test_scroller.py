@@ -1,6 +1,7 @@
+import time
+
 import pytest
 
-from handctl import mac
 from handctl.mac import SCROLL_RATE, Scroller
 
 STEP = 1 / SCROLL_RATE
@@ -47,7 +48,7 @@ def test_keeps_the_target_speed_when_sleep_runs_long(monkeypatch: pytest.MonkeyP
         if next(sleeps, None) is None:
             raise StopIteration  # end the thread's loop
 
-    monkeypatch.setattr(mac.time, "sleep", sleep)
+    monkeypatch.setattr(time, "sleep", sleep)
     scroller = Scroller()
     scroller.target = 600
     posted: list[int] = []
