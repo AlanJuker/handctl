@@ -7,7 +7,7 @@ on:
 
 jobs:
   check:
-    runs-on: macos-latest  # the event code uses macOS frameworks
+    runs-on: macos-15  # macOS frameworks; Apple Silicon, since MediaPipe has no Intel Mac build
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
