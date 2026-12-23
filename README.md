@@ -37,6 +37,10 @@ Options: `--invert-scroll` if scrolling goes the wrong way for you, `--camera 1`
 If swipes fire too easily or scrolling feels slow, `--swipe-distance`, `--dead-zone` and `--scroll-gain` change
 the thresholds (see `uv run handctl --help` for what each means and its default).
 
+If swipes print but the desktop doesn't change, turn on Mission Control's own shortcuts, which handctl presses:
+System Settings → Keyboard → Keyboard Shortcuts → Mission Control → "Move left a space" and "Move right a
+space". There also have to be at least two desktops (add one in Mission Control).
+
 ## How it works
 
 ```
