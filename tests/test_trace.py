@@ -72,7 +72,9 @@ def test_thresholds_can_be_changed_from_the_command_line(
     app.main(["--replay", str(path), "--swipe-distance", "3"])
 
     assert gestures.SWIPE_DISTANCE == 3
-    assert capsys.readouterr().out.splitlines()[1].split() == ["swipes", "right", "0", "1"]
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1].split() == ["swipes", "right", "0", "1"]
+    assert lines[-1] == "replayed with --swipe-distance 3 --dead-zone 0.3 --scroll-gain 1200"
 
 
 def test_thresholds_cannot_be_negative() -> None:

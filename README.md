@@ -75,6 +75,7 @@ uv run handctl --replay frames.csv            # change a constant, then replay: 
 swipes right               1         1
 swipes left                0         0
 seconds scrolling          0         0
+replayed with --swipe-distance 1 --dead-zone 0.3 --scroll-gain 1200
 ```
 
 `--replay` runs the recorded hand readings (pose, palm position, hand size) through a fresh engine with the

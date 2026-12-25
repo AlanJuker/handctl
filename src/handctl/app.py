@@ -83,6 +83,8 @@ def main(argv: list[str] | None = None) -> None:
         print(f"{'':18}{'replayed':>10}{'recorded':>10}")
         for label, (replayed, recorded) in counts.items():
             print(f"{label:18}{replayed:>10.0f}{recorded:>10.0f}")
+        used = (f"--{flag} {getattr(gestures, name):g}" for flag, (name, _) in TUNABLE.items())
+        print("replayed with", " ".join(used))
         return
 
     if not args.dry_run and not mac.can_control():
