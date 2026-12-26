@@ -123,8 +123,9 @@ def main(argv: list[str] | None = None) -> None:
                     break
                 frame = cv2.flip(frame, 1)  # a mirror: moving right moves right on screen
                 t = time.monotonic() - start
-                if last_ms >= 0:  # frames per second, smoothed
-                    fps = 0.9 * fps + 0.1 / max(t - last_ms / 1000, 1e-3)
+                if last_ms >= 0:  # frames per second, smoothed from the first reading on
+                    now_fps = 1 / max(t - last_ms / 1000, 1e-3)
+                    fps = 0.9 * fps + 0.1 * now_fps if fps else now_fps
                 last_ms = max(int(t * 1000), last_ms + 1)  # MediaPipe needs increasing timestamps
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 result = landmarker.detect_for_video(
