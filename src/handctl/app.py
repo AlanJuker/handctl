@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> None:
         trace.writerow(TRACE_COLUMNS)
     start, last_ms, fps, shown_speed = time.monotonic(), -1, 0.0, 0.0
     print("Open palm: swipe sideways to switch desktops. Pinch: move up or down to scroll.")
-    print("Press q in the preview window to quit.")
+    print("Press q in the preview window, or Ctrl+C here, to quit.")
     with vision.HandLandmarker.create_from_options(options) as landmarker:
         try:
             while True:
@@ -150,6 +150,8 @@ def main(argv: list[str] | None = None) -> None:
                 cv2.imshow("handctl", frame)
                 if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
                     break
+        except KeyboardInterrupt:  # Ctrl+C in the terminal quits like q, without a traceback
+            pass
         finally:
             if scroller:
                 scroller.target = 0.0
