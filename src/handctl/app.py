@@ -146,7 +146,7 @@ def main(argv: list[str] | None = None) -> None:
                 if trace:
                     trace.writerow(row(t, hand, engine, swipes))
 
-                draw(frame, hand, engine.pose, fps)
+                draw(frame, hand, engine, fps)
                 cv2.imshow("handctl", frame)
                 if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
                     break
@@ -231,10 +231,22 @@ def row(
     return [f"{t:.3f}", reading.pose.name, engine.pose.name, x, y, size, gap, speed, swipe]
 
 
-def draw(frame: Frame, hand: list[gestures.Point] | None, pose: gestures.Pose, fps: float) -> None:
-    height = frame.shape[0]
+def draw(
+    frame: Frame, hand: list[gestures.Point] | None, engine: gestures.Engine, fps: float
+) -> None:
+    height, width = frame.shape[:2]
+    green = (80, 220, 80)
     for x, y in hand or ():
-        cv2.circle(frame, (int(x * height), int(y * height)), 4, (80, 220, 80), -1)
-    label = pose.value if hand else "no hand"
-    cv2.putText(frame, label, (16, 36), cv2.FONT_HERSHEY_SIMPLEX, 1, (80, 220, 80), 2)
-    cv2.putText(frame, f"{fps:.0f} fps", (16, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (80, 220, 80), 2)
+        cv2.circle(frame, (int(x * height), int(y * height)), 4, green, -1)
+    if engine.pose is gestures.Pose.PINCH and engine.anchor is not None and engine.reading:
+        # the dead zone around where the pinch started: past these lines, scrolling starts
+        for edge in (-1, 1):
+            y = int((engine.anchor + edge * gestures.DEAD_ZONE * engine.reading.size) * height)
+            cv2.line(frame, (0, y), (width, y), green, 1)
+        px, py = engine.reading.palm  # the point that has to cross them
+        cv2.circle(frame, (int(px * height), int(py * height)), 9, green, 2)
+        speed = f"scroll {engine.scroll_speed:+.0f} px/s"
+        cv2.putText(frame, speed, (16, 108), cv2.FONT_HERSHEY_SIMPLEX, 0.7, green, 2)
+    label = engine.pose.value if hand else "no hand"
+    cv2.putText(frame, label, (16, 36), cv2.FONT_HERSHEY_SIMPLEX, 1, green, 2)
+    cv2.putText(frame, f"{fps:.0f} fps", (16, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.7, green, 2)

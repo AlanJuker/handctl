@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 from test_gestures import FPS, hand, moving, pinch
 
@@ -94,3 +95,19 @@ def test_replay_explains_a_file_that_is_not_a_trace(
         app.main(["--replay", str(path)])
 
     assert "--replay:" in capsys.readouterr().err
+
+
+def test_the_preview_shows_the_dead_zone_while_pinching() -> None:
+    engine = Engine()
+    for i in range(5):
+        engine.update(i / FPS, pinch(0.5))
+    assert engine.pose is gestures.Pose.PINCH and engine.anchor is not None
+    assert engine.reading is not None
+    frame = np.zeros((480, 640, 3), np.uint8)
+
+    app.draw(frame, pinch(0.5), engine, 30.0)
+
+    size = engine.reading.size
+    for edge in (-1, 1):  # a line across the frame at each edge of the dead zone
+        y = int((engine.anchor + edge * gestures.DEAD_ZONE * size) * 480)
+        assert frame[y, 600].any()

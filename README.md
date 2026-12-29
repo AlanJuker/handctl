@@ -23,7 +23,8 @@ uv run handctl --dry-run   # prints what it would do; try the gestures first
 uv run handctl             # does it
 ```
 
-A preview window shows the hand points and the pose it sees. Press `q` in it, or Ctrl+C in the terminal, to quit. The first run downloads
+A preview window shows the hand points and the pose it sees. While you pinch, two lines mark the dead zone and a
+circle marks your palm: scrolling starts when the circle crosses a line. Press `q` in it, or Ctrl+C in the terminal, to quit. The first run downloads
 MediaPipe's hand model (7.8 MB) to `~/.cache/handctl`.
 
 The app you run it from (Terminal, iTerm or VS Code) needs two permissions, in System Settings → Privacy &

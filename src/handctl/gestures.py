@@ -92,7 +92,7 @@ class Engine:
         self._lost_at: float | None = None  # when the hand vanished
         self._trail: deque[tuple[float, Point]] = deque()  # recent palm positions, for swipes
         self._last_swipe: tuple[float, int] | None = None  # (time, direction)
-        self._anchor: float | None = None  # palm height where the pinch started
+        self.anchor: float | None = None  # palm height where the pinch started
 
     def update(self, t: float, hand: Sequence[Point] | None) -> list[SwitchDesktop]:
         if hand is None:
@@ -138,7 +138,7 @@ class Engine:
     def _set_pose(self, new: Pose) -> None:
         self.pose = new
         self._trail.clear()
-        self._anchor = None
+        self.anchor = None
         self.scroll_speed = 0.0
 
     def _swipe(self, t: float, p: Point, size: float) -> list[SwitchDesktop]:
@@ -159,8 +159,8 @@ class Engine:
         return [SwitchDesktop(direction)]
 
     def _scroll(self, p: Point, size: float) -> None:
-        if self._anchor is None:
-            self._anchor = p[1]
-        offset = (self._anchor - p[1]) / size  # positive when the hand is above where it started
+        if self.anchor is None:
+            self.anchor = p[1]
+        offset = (self.anchor - p[1]) / size  # positive when the hand is above where it started
         past = max(abs(offset) - DEAD_ZONE, 0.0)
         self.scroll_speed = copysign(min(past * SCROLL_GAIN, MAX_SCROLL), offset) if past else 0.0
