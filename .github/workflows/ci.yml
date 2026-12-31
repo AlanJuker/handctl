@@ -6,6 +6,16 @@ on:
   pull_request:
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest  # needs no Mac: reports in seconds even when macOS runners are scarce
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --only-dev
+      - run: uv run --no-sync ruff check . && uv run --no-sync ruff format --check .
+
   check:
     runs-on: macos-15  # macOS frameworks; Apple Silicon, since MediaPipe has no Intel Mac build
     steps:
@@ -14,8 +24,6 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - name: Lint
-        run: uv run ruff check . && uv run ruff format --check .
       - name: Type check
         run: uv run mypy src tests
       - name: Test
