@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "mediapipe>=1.2.3",
-    "opencv-python>=5.1.0.95",
+    "opencv-contrib-python>=5.1.0.95",  # the one mediapipe needs; both packages install cv2
     "pyobjc-framework-applicationservices>=13.0 ; sys_platform == 'darwin'",
     "pyobjc-framework-quartz>=13.0 ; sys_platform == 'darwin'",
 ]
